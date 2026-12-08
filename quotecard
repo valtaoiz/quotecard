@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""valtquote - render quote cards for Substack Notes.
+"""quotecard - generate quote images.
 
-Text-only variants by default (no background photo), each ending with a signature.
-Run `valtquote list` to see styles, `valtquote preview "your quote"` to render
-every variant plus a contact sheet.
+Text-only styles by default, with an optional signature and handle.
+Run `quotecard list` to see styles, `quotecard preview "your quote"` to render
+every style plus a contact sheet.
 """
 import argparse
 import json
@@ -27,8 +27,8 @@ SANS = os.path.join(FONTS, "Lato-Regular.ttf")
 if not os.path.exists(SANS):
     SANS = "/usr/share/fonts/truetype/lato/Lato-Regular.ttf"
 OCTO = os.path.join(ASSETS, "octopus.jpg")
-SIG_DEFAULT = "- valt"
-HANDLE_DEFAULT = "@valtaoiz"
+SIG_DEFAULT = ""
+HANDLE_DEFAULT = ""
 
 
 def have(binary):
@@ -57,6 +57,9 @@ def caption(text, width, pointsize, font, color, inter=0.32, gravity="center"):
 
 def label(text, pointsize, font, color, kerning=0):
     out = tmp()
+    if not text or not str(text).strip():
+        run(["magick", "-size", "1x1", "xc:none", out])
+        return out
     run(["magick", "-background", "none", "-fill", color, "-font", font,
          "-kerning", str(kerning), "-pointsize", str(pointsize),
          "-gravity", "center", "label:" + text, out])
@@ -120,6 +123,10 @@ def star_bg(width, height):
 
 def place_handle(base, handle, out, gravity="southeast", geom="+72+62",
                  size=27, color="#4f6a80", kerning=5):
+    if not handle or not str(handle).strip():
+        if os.path.abspath(base) != os.path.abspath(out):
+            run(["magick", base, out])
+        return
     hnd = label(handle, size, SANS, color, kerning)
     run(["magick", base, "(", hnd, ")", "-gravity", gravity,
          "-geometry", geom, "-composite", out])
@@ -198,9 +205,9 @@ def style_editorial(text, out, width, height, sig, handle):
          "-draw", "circle 10,10 10,0", dot])
     rule = tmp()
     run(["magick", "-size", "%dx2" % int(width * 0.10), "xc:#141414", rule])
-    valt = label("V A L T", 26, SANS, "#141414", 6)
+    mark = label(handle.upper() if handle else "", 26, SANS, "#141414", 6)
     foot = tmp()
-    run(["magick", rule, "-bordercolor", "none", "-border", "0x22", valt,
+    run(["magick", rule, "-bordercolor", "none", "-border", "0x22", mark,
          "-gravity", "west", "-background", "none", "-append", foot])
     run(["magick", bg, "(", cap, ")", "-gravity", "northwest", "-geometry", "+100+150",
          "-composite", bg])
@@ -254,11 +261,10 @@ STYLES = {
     "minimal": ("pure white, serif, thin rule", style_minimal),
     "deep": ("dark ocean gradient, cream serif, blue script", style_deep),
     "night": ("near-black with faint stars", style_night),
-    "editorial": ("bold Playfair, thin rule + VALT", style_editorial),
-    "photo": ("full-bleed octopus photo (opt-in)", style_photo),
+    "editorial": ("bold Playfair, thin rule + small mark", style_editorial),
 }
 ORDER = ["shadows", "caveat", "cormorant", "hand", "paper", "minimal",
-         "deep", "night", "editorial", "photo"]
+         "deep", "night", "editorial"]
 
 
 def slugify(text, name=None):
@@ -352,8 +358,8 @@ def main(argv=None):
     if not have("magick"):
         raise SystemExit("ImageMagick 'magick' not found. Install imagemagick.")
 
-    parser = argparse.ArgumentParser(prog="valtquote",
-                                     description="Quote-card generator for Substack Notes.")
+    parser = argparse.ArgumentParser(prog="quotecard",
+                                     description="Quote image generator.")
     sub = parser.add_subparsers(dest="cmd", required=True)
 
     sub.add_parser("list", help="list available styles")

@@ -1,15 +1,15 @@
-# valtquote
+# quotecard
 
-Generate clean **quote cards for Substack Notes** (or anywhere) from the command line.
-No templates to open, no design app — one command turns a line of text into a ready-to-post image.
+A tiny command-line **quote-image generator**. Turn a line of text into a clean,
+ready-to-post image — no design app, no templates to open.
 
-By default it produces three text-only styles on a warm cream background, each ending with a signature:
+By default it renders three text-only styles on a warm cream background:
 
 - `shadows` — thin handwriting (Shadows Into Light)
 - `caveat` — soft slanted handwriting (Caveat)
 - `cormorant` — elegant serif (Cormorant)
 
-Signature defaults to `- valt` and the corner handle to `@valtaoiz`; both are changeable.
+A signature line and a corner handle are optional (both off by default).
 
 ## Requirements
 
@@ -19,9 +19,9 @@ Signature defaults to `- valt` and the corner handle to `@valtaoiz`; both are ch
 ## Install
 
 ```bash
-git clone https://github.com/<your-name>/valtquote.git
-cd valtquote
-chmod +x valtquote
+git clone https://github.com/<your-name>/quotecard.git
+cd quotecard
+chmod +x quotecard
 ```
 
 Fonts are bundled in `fonts/`, so there is nothing else to download.
@@ -30,13 +30,13 @@ Fonts are bundled in `fonts/`, so there is nothing else to download.
 
 ```bash
 # one quote -> the three default styles + a contact sheet (square)
-./valtquote make "The sea keeps what the heart cannot." --square
+./quotecard make "The sea keeps what the heart cannot." --square
 
 # one style only
-./valtquote make "The sea keeps what the heart cannot." --square -s caveat
+./quotecard make "The sea keeps what the heart cannot." --square -s caveat
 
 # see every style
-./valtquote preview "The sea keeps what the heart cannot."
+./quotecard preview "The sea keeps what the heart cannot."
 ```
 
 Output goes to `quote-cards/` as `<slug>--<style>.png`.
@@ -45,10 +45,10 @@ Output goes to `quote-cards/` as `<slug>--<style>.png`.
 
 | Command | What it does |
 |---|---|
-| `./valtquote list` | list all styles |
-| `./valtquote make "TEXT"` | render one quote |
-| `./valtquote preview "TEXT"` | render every style + contact sheet |
-| `./valtquote batch FILE` | render many quotes from a `.txt` or `.json` |
+| `./quotecard list` | list all styles |
+| `./quotecard make "TEXT"` | render one quote |
+| `./quotecard preview "TEXT"` | render every style + contact sheet |
+| `./quotecard batch FILE` | render many quotes from a `.txt` or `.json` |
 
 ## Options
 
@@ -57,8 +57,8 @@ Output goes to `quote-cards/` as `<slug>--<style>.png`.
 | `--square` | 1080×1080 (default is 1080×1350 portrait) |
 | `-s shadows,caveat,cormorant` | pick styles (comma list) |
 | `-o FOLDER` | output folder (default `quote-cards`) |
-| `--sig "- valt"` | signature line |
-| `--handle "@you"` | corner handle |
+| `--sig "- your name"` | signature line (default: none) |
+| `--handle "@you"` | corner handle (default: none) |
 | `--name slug` | custom filename |
 | `--sheet` | also build a contact sheet |
 
@@ -69,7 +69,7 @@ Pick styles with: `all` (the three defaults), `text` (every text style), or `eve
 Keep real line breaks inside the quotes — they are preserved:
 
 ```bash
-./valtquote make "First line
+./quotecard make "First line
 second line
 and a third." --square
 ```
@@ -77,7 +77,7 @@ and a third." --square
 Or pass a file (the whole file becomes one quote):
 
 ```bash
-./valtquote make -f my-quote.txt --square
+./quotecard make -f my-quote.txt --square
 ```
 
 ## Many quotes at once
@@ -85,13 +85,13 @@ Or pass a file (the whole file becomes one quote):
 `quotes.txt`, with a blank line between quotes:
 
 ```
-Everyone is cradled in the universal hands of nature.
+First quote goes here.
 
-Even dust has a love story.
+Second quote goes here.
 ```
 
 ```bash
-./valtquote batch quotes.txt --square
+./quotecard batch quotes.txt --square
 ```
 
 A `.json` list also works:
@@ -100,23 +100,14 @@ A `.json` list also works:
 ["First quote.", {"text": "Second quote."}]
 ```
 
-## All styles
+## Styles
 
-`shadows`, `caveat`, `cormorant` (defaults), plus `hand`, `paper`, `minimal`, `deep`,
-`night`, `editorial`, and `photo`.
-
-The `photo` style needs an `assets/octopus.jpg`; if it is missing, it falls back to `deep`.
-
-## Posting to Substack Notes
-
-1. Open Substack -> **Notes** -> new note.
-2. Attach the generated `.png` (1080×1080 is ideal).
-3. Optionally paste the quote as the note text.
-4. Post.
+`shadows`, `caveat`, `cormorant` (defaults), plus `hand`, `paper`, `minimal`,
+`deep`, `night`, and `editorial`.
 
 ## Tweaking
 
-- Cream colour: `style_plain_font(font, bg="#F4EDDD")` near the bottom of `valtquote`.
+- Cream colour: `style_plain_font(font, bg="#F4EDDD")` near the bottom of `quotecard`.
 - Add a font: drop a `.ttf` in `fonts/` and register a style in `STYLES`.
 
 ## Fonts
