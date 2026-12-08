@@ -1,0 +1,403 @@
+#!/usr/bin/env python3
+"""valtquote - render quote cards for Substack Notes.
+
+Text-only variants by default (no background photo), each ending with a signature.
+Run `valtquote list` to see styles, `valtquote preview "your quote"` to render
+every variant plus a contact sheet.
+"""
+import argparse
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+
+BASE = os.path.dirname(os.path.realpath(__file__))
+FONTS = os.path.join(BASE, "fonts")
+ASSETS = os.path.join(BASE, "assets")
+CORM = os.path.join(FONTS, "Cormorant.ttf")
+PLAY = os.path.join(FONTS, "Playfair.ttf")
+GARA = os.path.join(FONTS, "EBGaramond.ttf")
+SCRIPT = os.path.join(FONTS, "GreatVibes.ttf")
+HAND = os.path.join(FONTS, "ShadowsIntoLight.ttf")
+CAVE = os.path.join(FONTS, "Caveat.ttf")
+SANS = os.path.join(FONTS, "Lato-Regular.ttf")
+if not os.path.exists(SANS):
+    SANS = "/usr/share/fonts/truetype/lato/Lato-Regular.ttf"
+OCTO = os.path.join(ASSETS, "octopus.jpg")
+SIG_DEFAULT = "- valt"
+HANDLE_DEFAULT = "@valtaoiz"
+
+
+def have(binary):
+    return shutil.which(binary) is not None
+
+
+def run(args):
+    try:
+        subprocess.run(args, check=True, stdout=subprocess.DEVNULL,
+                       stderr=subprocess.PIPE)
+    except subprocess.CalledProcessError as exc:
+        raise SystemExit("ImageMagick failed:\n" + exc.stderr.decode(errors="ignore"))
+
+
+def tmp(suffix=".png"):
+    return tempfile.mktemp(suffix=suffix)
+
+
+def caption(text, width, pointsize, font, color, inter=0.32, gravity="center"):
+    out = tmp()
+    run(["magick", "-background", "none", "-fill", color, "-font", font,
+         "-pointsize", str(pointsize), "-interline-spacing", str(int(pointsize * inter)),
+         "-gravity", gravity, "-size", "%dx" % width, "caption:" + text, out])
+    return out
+
+
+def label(text, pointsize, font, color, kerning=0):
+    out = tmp()
+    run(["magick", "-background", "none", "-fill", color, "-font", font,
+         "-kerning", str(kerning), "-pointsize", str(pointsize),
+         "-gravity", "center", "label:" + text, out])
+    return out
+
+
+def stack(images, gap=50):
+    out = tmp()
+    args = ["magick", images[0]]
+    for img in images[1:]:
+        args += ["-bordercolor", "none", "-border", "0x%d" % gap, img]
+    args += ["-gravity", "center", "-background", "none", "-append", out]
+    run(args)
+    return out
+
+
+def height(path):
+    return int(subprocess.check_output(["identify", "-format", "%h", path]))
+
+
+def fit_caption(text, width, font, color, start, max_height, inter=0.32, gravity="center"):
+    pointsize = start
+    while True:
+        cap = caption(text, width, pointsize, font, color, inter, gravity)
+        if height(cap) <= max_height or pointsize <= 40:
+            return cap, pointsize
+        pointsize -= 4
+
+
+def paper_bg(width, height, base="#F2EBDC", edge="#D8CBB0"):
+    out = tmp()
+    run(["magick", "-size", "%dx%d" % (width, height), "xc:" + base,
+         "-attenuate", "0.4", "+noise", "Gaussian", "-blur", "0x0.35",
+         "-background", edge, "-vignette", "0x220+0+0", out])
+    return out
+
+
+def dark_bg(width, height):
+    out = tmp()
+    run(["magick", "-size", "%dx%d" % (width, height), "gradient:#132a3d-#02060a",
+         "-attenuate", "0.15", "+noise", "Gaussian", "-blur", "0x0.4",
+         "-background", "#010306", "-vignette", "0x150+0+0", out])
+    return out
+
+
+def star_bg(width, height):
+    out = tmp()
+    run(["magick", "-size", "%dx%d" % (width, height), "xc:#05070d",
+         "-fill", "#0a1421", "-draw", "rectangle 0,0 %d,%d" % (width, height), out])
+    stars = tmp()
+    run(["magick", "-size", "%dx%d" % (width, height), "xc:black",
+         "-attenuate", "4", "+noise", "Gaussian", "-threshold", "90%",
+         "-blur", "0x0.4", stars])
+    run(["magick", out, stars, "-compose", "screen", "-composite", out])
+    fade = tmp()
+    run(["magick", "-size", "%dx%d" % (width, height),
+         "gradient:#00000000-#000000bb", fade])
+    run(["magick", out, fade, "-compose", "over", "-composite", out])
+    return out
+
+
+def place_handle(base, handle, out, gravity="southeast", geom="+72+62",
+                 size=27, color="#4f6a80", kerning=5):
+    hnd = label(handle, size, SANS, color, kerning)
+    run(["magick", base, "(", hnd, ")", "-gravity", gravity,
+         "-geometry", geom, "-composite", out])
+
+
+def style_hand(text, out, width, height, sig, handle):
+    bg = tmp()
+    run(["magick", "-size", "%dx%d" % (width, height), "xc:#FBF8F1",
+         "-attenuate", "0.08", "+noise", "Gaussian", "-blur", "0x0.3", bg])
+    cap, ps = fit_caption(text, int(width * 0.74), HAND, "#1c1c1c",
+                          int(width * 0.085), int(height * 0.60), 0.26)
+    sigimg = label(sig, int(ps * 0.62), HAND, "#1c1c1c")
+    block = stack([cap, sigimg], 70)
+    run(["magick", bg, "(", block, ")", "-gravity", "center", "-composite", out])
+    place_handle(out, handle, out, size=24, color="#b6ad9c")
+
+
+def style_paper(text, out, width, height, sig, handle):
+    bg = paper_bg(width, height)
+    dots = tmp()
+    run(["magick", "-size", "90x16", "xc:none", "-fill", "#3a322a",
+         "-draw", "circle 10,8 10,3 circle 45,8 45,3 circle 80,8 80,3", dots])
+    cap, ps = fit_caption(text, int(width * 0.74), GARA, "#241f19",
+                          int(width * 0.072), int(height * 0.40), 0.36)
+    sigimg = label(sig, int(ps * 1.25), SCRIPT, "#3a322a")
+    block = stack([cap, sigimg], 44)
+    run(["magick", bg, "(", dots, ")", "-gravity", "north", "-geometry", "+0+150",
+         "-composite", bg])
+    run(["magick", bg, "(", block, ")", "-gravity", "center", "-geometry", "+0+40",
+         "-composite", out])
+    place_handle(out, handle, out, size=24, color="#a89b82")
+
+
+def style_minimal(text, out, width, height, sig, handle):
+    bg = tmp()
+    run(["magick", "-size", "%dx%d" % (width, height), "xc:#FFFFFF", bg])
+    cap, ps = fit_caption(text, int(width * 0.74), CORM, "#1a1a1a",
+                          int(width * 0.076), int(height * 0.46), 0.34)
+    rule = tmp()
+    run(["magick", "-size", "72x2", "xc:#1a1a1a", rule])
+    sigimg = label(sig, int(ps * 1.2), SCRIPT, "#6b1f1f")
+    block = stack([cap, rule, sigimg], 40)
+    run(["magick", bg, "(", block, ")", "-gravity", "center", "-composite", out])
+    place_handle(out, handle, out, size=24, color="#b9b9b9")
+
+
+def style_deep(text, out, width, height, sig, handle):
+    bg = dark_bg(width, height)
+    cap, ps = fit_caption(text, int(width * 0.76), CORM, "#ECE5D6",
+                          int(width * 0.095), int(height * 0.52), 0.34)
+    sigimg = label(sig, int(ps * 1.05), SCRIPT, "#77A6CA")
+    block = stack([cap, sigimg], 62)
+    run(["magick", bg, "(", block, ")", "-gravity", "center", "-geometry", "+0-12",
+         "-composite", out])
+    place_handle(out, handle, out, size=27, color="#4f6a80")
+
+
+def style_night(text, out, width, height, sig, handle):
+    bg = star_bg(width, height)
+    cap, ps = fit_caption(text, int(width * 0.74), CORM, "#DCE6F0",
+                          int(width * 0.095), int(height * 0.52), 0.36)
+    sigimg = label(sig, int(ps * 1.05), SCRIPT, "#8FB6D4")
+    block = stack([cap, sigimg], 58)
+    run(["magick", bg, "(", block, ")", "-gravity", "center", "-composite", out])
+    place_handle(out, handle, out, size=25, color="#3f5568")
+
+
+def style_editorial(text, out, width, height, sig, handle):
+    bg = tmp()
+    run(["magick", "-size", "%dx%d" % (width, height), "xc:#F6F2EA",
+         "-attenuate", "0.12", "+noise", "Gaussian", "-blur", "0x0.3", bg])
+    cap, _ = fit_caption(text, int(width * 0.82), PLAY, "#141414",
+                         int(width * 0.11), int(height * 0.52), 0.18, "northwest")
+    dot = tmp()
+    run(["magick", "-size", "20x20", "xc:none", "-fill", "#2E6DA4",
+         "-draw", "circle 10,10 10,0", dot])
+    rule = tmp()
+    run(["magick", "-size", "%dx2" % int(width * 0.10), "xc:#141414", rule])
+    valt = label("V A L T", 26, SANS, "#141414", 6)
+    foot = tmp()
+    run(["magick", rule, "-bordercolor", "none", "-border", "0x22", valt,
+         "-gravity", "west", "-background", "none", "-append", foot])
+    run(["magick", bg, "(", cap, ")", "-gravity", "northwest", "-geometry", "+100+150",
+         "-composite", bg])
+    run(["magick", bg, "(", dot, ")", "-gravity", "southwest", "-geometry", "+100+150",
+         "-composite", bg])
+    run(["magick", bg, "(", foot, ")", "-gravity", "southwest", "-geometry", "+150+140",
+         "-composite", out])
+
+
+def style_photo(text, out, width, height, sig, handle):
+    if not os.path.exists(OCTO):
+        style_deep(text, out, width, height, sig, handle)
+        return
+    base = tmp()
+    run(["magick", OCTO, "-resize", "%dx%d^" % (width, height), "-gravity", "center",
+         "-extent", "%dx%d" % (width, height), "-modulate", "82,62,100",
+         "-brightness-contrast", "-8x4", base])
+    scrim = tmp()
+    run(["magick", "-size", "%dx%d" % (width, height), "gradient:white-#1a1a1a", scrim])
+    run(["magick", base, scrim, "-compose", "multiply", "-composite", base])
+    fade = tmp()
+    run(["magick", "-size", "%dx%d" % (width, height),
+         "gradient:#00000000-#000000e6", fade])
+    run(["magick", base, fade, "-compose", "over", "-composite", base])
+    cap, ps = fit_caption(text, int(width * 0.80), CORM, "#F4ECDA",
+                          int(width * 0.08), int(height * 0.26), 0.34, "west")
+    sigimg = label(sig, int(ps * 1.05), SCRIPT, "#8FB6D4")
+    block = stack([cap, sigimg], 50)
+    run(["magick", base, "(", block, ")", "-gravity", "southwest",
+         "-geometry", "+82+140", "-composite", out])
+
+
+def style_plain_font(font, bg="#F4EDDD"):
+    def _style(text, out, width, height, sig, handle):
+        base = tmp()
+        run(["magick", "-size", "%dx%d" % (width, height), "xc:" + bg, base])
+        cap, ps = fit_caption(text, int(width * 0.74), font, "#1c1c1c",
+                              int(width * 0.088), int(height * 0.60), 0.30)
+        sigimg = label(sig, int(ps * 0.55), font, "#1c1c1c")
+        block = stack([cap, sigimg], 70)
+        run(["magick", base, "(", block, ")", "-gravity", "center", "-composite", out])
+    return _style
+
+
+STYLES = {
+    "shadows": ("plain cream, Shadows handwriting (locked)", style_plain_font(HAND)),
+    "caveat": ("plain cream, Caveat handwriting (locked)", style_plain_font(CAVE)),
+    "cormorant": ("plain cream, Cormorant serif (locked)", style_plain_font(CORM)),
+    "hand": ("clean off-white, handwriting (closest to reference)", style_hand),
+    "paper": ("cream paper, ink serif, small dots ornament", style_paper),
+    "minimal": ("pure white, serif, thin rule", style_minimal),
+    "deep": ("dark ocean gradient, cream serif, blue script", style_deep),
+    "night": ("near-black with faint stars", style_night),
+    "editorial": ("bold Playfair, thin rule + VALT", style_editorial),
+    "photo": ("full-bleed octopus photo (opt-in)", style_photo),
+}
+ORDER = ["shadows", "caveat", "cormorant", "hand", "paper", "minimal",
+         "deep", "night", "editorial", "photo"]
+
+
+def slugify(text, name=None):
+    src = name or text
+    src = re.sub(r"<[^>]+>", " ", src)
+    src = re.sub(r"[^0-9A-Za-z]+", "-", src.lower()).strip("-")
+    return (src[:42].rstrip("-") or "quote")
+
+
+def contact_sheet(files, labels, out):
+    if not have("montage") or not files:
+        return None
+    args = ["montage"]
+    for f, lab in zip(files, labels):
+        args += ["-label", lab, f]
+    args += ["-tile", "%dx" % min(len(files), 3), "-geometry", "360x450+10+10",
+             "-background", "#2b2b2b", "-fill", "white", "-pointsize", "22", out]
+    run(args)
+    return out
+
+
+def select_styles(spec):
+    if spec in (None, "", "all"):
+        return ["shadows", "caveat", "cormorant"]
+    if spec == "text":
+        return [s for s in ORDER if s != "photo"]
+    if spec == "everything":
+        return list(ORDER)
+    names = [s.strip() for s in spec.split(",") if s.strip()]
+    unknown = [s for s in names if s not in STYLES]
+    if unknown:
+        raise SystemExit("unknown style(s): %s\nknown: %s" % (", ".join(unknown), ", ".join(ORDER)))
+    return names
+
+
+def generate(text, styles, outdir, width, height, sig, handle, sheet, name):
+    if not text.strip():
+        raise SystemExit("empty quote")
+    slug = slugify(text, name)
+    os.makedirs(outdir, exist_ok=True)
+    files, labels = [], []
+    for st in styles:
+        path = os.path.join(outdir, "%s--%s.png" % (slug, st))
+        STYLES[st][1](text, path, width, height, sig, handle)
+        files.append(path)
+        labels.append(st)
+        print(path)
+    if sheet:
+        cs = os.path.join(outdir, "%s--sheet.png" % slug)
+        if contact_sheet(files, labels, cs):
+            print(cs)
+    return files
+
+
+def read_quotes(path):
+    raw = open(path, encoding="utf-8").read()
+    if path.lower().endswith(".json"):
+        data = json.loads(raw)
+        items = data if isinstance(data, list) else [data]
+        out = []
+        for it in items:
+            if isinstance(it, str):
+                out.append(it)
+            elif isinstance(it, dict) and it.get("text"):
+                out.append(it["text"])
+        return [q for q in out if q.strip()]
+    return [b.strip() for b in re.split(r"\n\s*\n", raw) if b.strip()]
+
+
+def add_common(p):
+    p.add_argument("-s", "--styles", default="all",
+                   help="comma list, 'all' (the 3 locked styles), 'text' (all but photo), 'everything'")
+    p.add_argument("-o", "--outdir", default="quote-cards")
+    p.add_argument("--square", action="store_true", help="1080x1080 instead of 1080x1350")
+    p.add_argument("--sig", default=SIG_DEFAULT)
+    p.add_argument("--handle", default=HANDLE_DEFAULT)
+    p.add_argument("--sheet", action="store_true", help="also build a contact sheet")
+
+
+def resolve_quote(args):
+    if getattr(args, "text", None):
+        return args.text
+    if getattr(args, "file", None):
+        return open(args.file, encoding="utf-8").read().strip()
+    if not sys.stdin.isatty():
+        return sys.stdin.read().strip()
+    raise SystemExit("no quote given (pass text, --file, or pipe on stdin)")
+
+
+def main(argv=None):
+    if not have("magick"):
+        raise SystemExit("ImageMagick 'magick' not found. Install imagemagick.")
+
+    parser = argparse.ArgumentParser(prog="valtquote",
+                                     description="Quote-card generator for Substack Notes.")
+    sub = parser.add_subparsers(dest="cmd", required=True)
+
+    sub.add_parser("list", help="list available styles")
+
+    pm = sub.add_parser("make", help="render one quote")
+    pm.add_argument("text", nargs="?")
+    pm.add_argument("-f", "--file")
+    pm.add_argument("--name")
+    add_common(pm)
+
+    pp = sub.add_parser("preview", help="render a quote in every style + contact sheet")
+    pp.add_argument("text", nargs="?")
+    pp.add_argument("-f", "--file")
+    pp.add_argument("--name")
+    add_common(pp)
+
+    pb = sub.add_parser("batch", help="render many quotes from a .txt (blank-line separated) or .json")
+    pb.add_argument("file")
+    add_common(pb)
+
+    args = parser.parse_args(argv)
+    if args.cmd == "list":
+        for name in ORDER:
+            print("%-10s %s" % (name, STYLES[name][0]))
+        return 0
+
+    width, height = (1080, 1080) if args.square else (1080, 1350)
+    styles = select_styles(args.styles)
+
+    if args.cmd == "batch":
+        quotes = read_quotes(args.file)
+        if not quotes:
+            raise SystemExit("no quotes found in %s" % args.file)
+        for q in quotes:
+            generate(q, styles, args.outdir, width, height, args.sig, args.handle,
+                     True, None)
+        return 0
+
+    text = resolve_quote(args)
+    do_sheet = args.sheet or args.cmd == "preview"
+    generate(text, styles, args.outdir, width, height, args.sig, args.handle,
+             do_sheet, args.name)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
