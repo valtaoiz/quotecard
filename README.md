@@ -18,13 +18,24 @@ A signature line and a corner handle are optional (both off by default).
 
 ## Install
 
+Make sure ImageMagick is available first:
+
 ```bash
-git clone https://github.com/<your-name>/quotecard.git
-cd quotecard
-chmod +x quotecard
+# Debian / Ubuntu
+sudo apt install imagemagick
+# macOS (Homebrew)
+brew install imagemagick
 ```
 
-Fonts are bundled in `fonts/`, so there is nothing else to download.
+Then clone the repo:
+
+```bash
+git clone https://github.com/valtaoiz/quotecard.git
+cd quotecard
+```
+
+That's it — fonts are bundled in `fonts/` and `quotecard` is already executable.
+If your copy lost the executable bit, run `chmod +x quotecard` once.
 
 ## Quick start
 
